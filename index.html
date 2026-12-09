@@ -106,6 +106,14 @@ input[type=text],input[type=email],input[type=tel],input[type=url],input[type=nu
 .file input{position:absolute;inset:0;opacity:0;cursor:pointer}
 .file:focus-within{outline:3px solid var(--blue);outline-offset:2px}
 @media(max-width:520px){.img{grid-template-columns:minmax(0,1fr)}}
+.sprow{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)}
+.sprow:last-child{border-bottom:0}
+.sprow span{font-weight:600;font-size:15px}
+.sprow output{min-width:6.5em;text-align:center;font-size:15px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.sprow output small{display:block;color:var(--mute);font-size:13px;line-height:1.2}
+.step{width:44px;height:44px;border-radius:10px;border:1px solid var(--line);background:var(--field);color:var(--ink);font:700 20px Figtree,sans-serif;cursor:pointer;display:grid;place-items:center}
+.step:disabled{opacity:.35;cursor:default}
+.step:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
 .cols{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
 .col{display:flex;align-items:center;gap:10px;font-weight:500;border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:var(--field)}
 .col input{width:40px;height:34px;border:0;padding:0;background:none;cursor:pointer;flex:none}
@@ -176,6 +184,14 @@ input[type=text],input[type=email],input[type=tel],input[type=url],input[type=nu
       <label>Font<select id="font"></select></label>
     </div>
   </fieldset>
+
+  <fieldset>
+    <legend>Spacing</legend>
+    <p class="tip" style="margin:0 0 8px">The gaps between the parts of the signature, at the size you picked. The defaults match the design.</p>
+    <div id="spRows"></div>
+    <input type="hidden" id="sp0" value="0"><input type="hidden" id="sp1" value="0"><input type="hidden" id="sp2" value="0"><input type="hidden" id="sp3" value="0">
+    <button class="btn sm" type="button" id="spReset" style="margin-top:12px">Reset spacing</button>
+  </fieldset>
   <button class="btn" type="button" id="reset" style="justify-self:start">Reset everything to the design</button>
 </form>
 </main>
@@ -188,7 +204,7 @@ const img={logo:{...ORIG.logo},li:{...ORIG.li}};
 const FONTS=[['Inter','Inter,Arial,Helvetica,sans-serif'],['Arial','Arial,Helvetica,sans-serif'],['Helvetica','Helvetica,Arial,sans-serif'],['Verdana','Verdana,Geneva,sans-serif'],['Tahoma','Tahoma,Verdana,sans-serif'],['Calibri','Calibri,Arial,sans-serif'],['Georgia','Georgia,serif']];
 $('font').innerHTML=FONTS.map(f=>`<option>${f[0]}</option>`).join('');
 
-const TEXT=['first','last','suffix','title','cc','phone','email','tag','logoW','logoHref','logoUrl','liHref','liUrl','cName','cText','cLabel','cDiv','cTag','font','scale'];
+const TEXT=['sp0','sp1','sp2','sp3','first','last','suffix','title','cc','phone','email','tag','logoW','logoHref','logoUrl','liHref','liUrl','cName','cText','cLabel','cDiv','cTag','font','scale'];
 const CHECK=['fmt','showTag','showLi'];
 const DEF={};TEXT.forEach(k=>DEF[k]=$(k).value);CHECK.forEach(k=>DEF[k]=$(k).checked);
 
@@ -214,11 +230,47 @@ if(/^https?:$/.test(location.protocol)&&!/^(localhost|127\.0\.0\.1|\[::1\])$/.te
   }
 }
 let usesEmbedded=false;
+// Spacing around the logo row, at 100%. Chosen so the space from the phone/email line down to the
+// logo row, and from the logo row down to the tagline, both look the same as the space between
+// the job title and the phone/email line (measured baseline to cap height).
+// Section spacing. The space from the job title down to the phone/email line, from that line down
+// to the logo row, and from the logo row down to the tagline is the same (SECTION_GAP at 100%),
+// measured from the baseline of one line to the top of the capitals of the next.
+// Positions are worked out from Inter's metrics so the gaps stay equal at every size.
+const SECTION_GAP=13;
+const ASC=0.96875,CONTENT=1.2102,CAP=0.7273;
+// Whole-pixel corrections per size, measured in the preview: [above job title, above phone/email, above logo row, above tagline].
+// The job title also sits 11px under the name at every size, a tighter gap that keeps name and title together.
+const SP_MAX=40;let spMins=[0,0,0,0],spDefaults=[11,13,13,13];
+const TUNE={'1':[0,0,-1,0],'1.2':[1,0,0,1],'1.4':[0,0,-1,0],'1.6':[2,0,0,1],'1.8':[0,1,-2,1]};
 function build(){
-  const v=k=>$(k).value,k=+v('scale')||1,px=n=>Math.round(n*k)+'px';
+  // One flat table (no table inside a table): Outlook adds an empty line after a nested table,
+  // and recalculates unsized columns, which clipped the icon. Every column here has a fixed width.
+  const v=k=>$(k).value,k=+v('scale')||1,n=x=>Math.round(x*k),px=x=>n(x)+'px';
   const ff=(FONTS.find(f=>f[0]===v('font'))||FONTS[0])[1].replace(/"/g,"'");
-  const base=`font-family:${ff};font-size:${px(10)};line-height:${px(18)};color:${v('cText')};`;
-  const td=(inner,st='')=>`<tr><td style="${base}${st}">${inner}</td></tr>`;
+  const L=n(18),fsN=n(12),fsT=n(11),fsC=n(10),G=SECTION_GAP*k;
+  const bl=fs=>(L-CONTENT*fs)/2+ASC*fs;                // baseline, from the top of an L-high line
+  const capTop=fs=>bl(fs)-CAP*fs;                      // top of capitals, from the top of the line
+  const tn=TUNE[v('scale')]||[0,0,0,0];
+  // Defaults, then the person's own +/- adjustments (whole pixels at the chosen size).
+  const d0=Math.max(0,tn[0]);
+  const d1=Math.max(0,Math.round(G-L+bl(fsT)-capTop(fsC))+tn[1]);
+  const d2=Math.max(0,Math.round(G-(L-bl(fsC)))+tn[2]);
+  const d3=Math.max(0,Math.round(G-capTop(fsC))+tn[3]);
+  // The name/title gap can shrink below zero padding by tightening the name's line height
+  // (2px of line height = 1px less gap), down to a line height of 1.2 x the name size.
+  const nameSlack=Math.floor((L-Math.ceil(1.2*fsN))/2);
+  const mins=[-(d0+nameSlack),-d1,-d2,-d3];
+  const off=[0,1,2,3].map(i=>Math.min(SP_MAX,Math.max(mins[i],Math.round(+v('sp'+i)||0))));
+  spMins=mins;spDefaults=[11,13,13,13].map(x=>Math.round(x*k));
+  const t0=d0+off[0];
+  const padTitle=Math.max(0,t0),nameLh=t0<0?L+2*t0:L;
+  const padContact=d1+off[1],gapAbove=d2+off[2],gapBelow=d3+off[3];
+  const base=`font-family:${ff};font-size:${fsC}px;line-height:${L}px;mso-line-height-rule:exactly;color:${v('cText')};`;
+  const showLi=$('showLi').checked;
+  const COLS=showLi?6:2;
+  const td=(inner,st='')=>`<tr><td colspan="${COLS}" style="${base}${st}">${inner}</td></tr>`;
+  const gap=h=>h<=0?'':`<tr><td colspan="${COLS}" height="${h}" style="height:${h}px;font-size:0;line-height:0;mso-line-height-rule:exactly">&nbsp;</td></tr>`;
   const name=[v('first'),v('last')].map(s=>s.trim()).filter(Boolean).join(' ');
   const p=phone(),em=v('email').trim();
   const lab=t=>`<span style="color:${v('cLabel')}">${t}</span>&nbsp;`;
@@ -228,24 +280,29 @@ function build(){
   if(em)parts.push(lab('E:')+a('mailto:'+em,em));
   let rows='';
   const suf=v('suffix').trim();
-  if(name||suf)rows+=td(esc(name)+(suf?`${name?' ':''}<span style="font-size:${px(10)};font-weight:600">${esc(suf)}</span>`:''),`font-size:${px(12)};font-weight:600;color:${v('cName')};white-space:nowrap;`);
-  if(v('title').trim())rows+=td(esc(v('title')),`font-size:${px(11)};font-weight:600;color:${v('cName')};`);
-  if(parts.length)rows+=td(parts.join('&nbsp;&nbsp;&nbsp;'),`padding-top:${px(3)};white-space:nowrap;`);
+  if(name||suf)rows+=td(esc(name)+(suf?`${name?' ':''}<span style="font-size:${px(10)};font-weight:600">${esc(suf)}</span>`:''),`font-size:${fsN}px;line-height:${nameLh}px;font-weight:600;color:${v('cName')};white-space:nowrap;`);
+  if(v('title').trim())rows+=td(esc(v('title')),`font-size:${fsT}px;font-weight:600;color:${v('cName')};${padTitle?`padding-top:${padTitle}px;`:''}`);
+  if(parts.length)rows+=td(parts.join('&nbsp;&nbsp;&nbsp;'),`padding-top:${padContact}px;white-space:nowrap;`);
   // logo row
   usesEmbedded=false;
   const pic=(key,url,w,alt)=>{const hosted=web(url)||(img[key].src===ORIG[key].src?autoHost[key]:'');if(!hosted)usesEmbedded=true;const h=Math.round(w/img[key].ratio);
-    return`<img src="${esc(hosted||img[key].src)}" width="${w}" height="${h}" alt="${alt}" style="display:block;border:0;width:${w}px;height:${h}px">`};
-  const lw=Math.round((+v('logoW')||133)*k),lhref=web(v('logoHref'));
-  const logo=pic('logo',v('logoUrl'),lw,'Logo');
-  const showLi=$('showLi').checked;
-  let cells=`<td style="vertical-align:middle;padding:${px(3)} ${showLi?px(8):'0'} ${px(4)} 0;${showLi?`border-right:1px solid ${v('cDiv')};`:''}">${lhref?`<a href="${esc(lhref)}" style="text-decoration:none">${logo}</a>`:logo}</td>`;
+    return{h,html:`<img src="${esc(hosted||img[key].src)}" width="${w}" height="${h}" alt="${alt}" style="display:block;border:0;width:${w}px;height:${h}px">`}};
+  const linked=(href,html)=>href?`<a href="${esc(href)}" style="text-decoration:none">${html}</a>`:html;
+  const lw=n(+v('logoW')||133),logo=pic('logo',v('logoUrl'),lw,'Logo');
+  const padT=n(3),padB=n(4),rowH=logo.h+padT+padB;
+  const cell=(w,inner,st='')=>`<td width="${w}" valign="middle" style="width:${w}px;vertical-align:middle;${st}">${inner}</td>`;
+  let cells=cell(lw,linked(web(v('logoHref')),logo.html),`padding:${padT}px 0 ${padB}px 0;`);
   if(showLi){
-    const liW=Math.round(15*k),li=pic('li',v('liUrl'),liW,'LinkedIn'),lih=web(v('liHref'));
-    cells+=`<td style="vertical-align:middle;padding-left:${px(16)};">${lih?`<a href="${esc(lih)}" style="text-decoration:none">${li}</a>`:li}</td>`;
+    const liW=n(15),li=pic('li',v('liUrl'),liW,'LinkedIn'),div=v('cDiv');
+    cells+=cell(n(8),'&nbsp;','font-size:0;line-height:0;');
+    cells+=`<td width="1" bgcolor="${div}" style="width:1px;background-color:${div};font-size:0;line-height:0;mso-line-height-rule:exactly">&nbsp;</td>`;
+    cells+=cell(n(16),'&nbsp;','font-size:0;line-height:0;');
+    cells+=cell(liW+4,linked(web(v('liHref')),li.html));
   }
-  rows+=`<tr><td style="padding-top:${px(4)};"><table cellpadding="0" cellspacing="0" border="0" role="presentation" style="border-collapse:collapse"><tr>${cells}</tr></table></td></tr>`;
-  if($('showTag').checked&&v('tag').trim())rows+=td(esc(v('tag')),`padding-top:${px(4)};color:${v('cTag')};`);
-  return`<table cellpadding="0" cellspacing="0" border="0" role="presentation" style="border-collapse:collapse;font-family:${ff}">${rows}</table>`;
+  cells+=`<td style="font-size:0;line-height:0">&nbsp;</td>`;
+  rows+=gap(gapAbove)+`<tr style="height:${rowH}px">${cells}</tr>`;
+  if($('showTag').checked&&v('tag').trim())rows+=gap(gapBelow)+td(esc(v('tag')),`color:${v('cTag')};`);
+  return`<table cellpadding="0" cellspacing="0" border="0" role="presentation" style="border-collapse:collapse;mso-table-lspace:0;mso-table-rspace:0;font-family:${ff}">${rows}</table>`;
 }
 
 function plain(){
@@ -262,11 +319,34 @@ function render(){
   const html=build();
   $('sig').innerHTML=html;$('code').textContent=html;
   $('warn').hidden=!usesEmbedded;
+  drawSpacing();
   $('tLogo').src=img.logo.src;$('tLi').src=img.li.src;
   $('logoUrl').placeholder=autoHost.logo?autoHost.logo+' (automatic)':PH.logo;
   $('liUrl').placeholder=autoHost.li?autoHost.li+' (automatic)':PH.li;
   save();
 }
+
+
+const SP_LABELS=['Name → job title','Job title → phone and email','Phone and email → logo row','Logo row → tagline'];
+function drawSpacing(){
+  $('spRows').innerHTML=SP_LABELS.map((lab,i)=>{
+    const o=Math.min(SP_MAX,Math.max(spMins[i],Math.round(+$('sp'+i).value||0)));
+    const note=o===0?'default':(o>0?'+':'−')+Math.abs(o)+'px';
+    return `<div class="sprow"><span>${lab}</span>
+      <button type="button" class="step" data-sp="${i}" data-d="-1" aria-label="Less space: ${lab}" ${o<=spMins[i]?'disabled':''}>−</button>
+      <output aria-live="polite">${spDefaults[i]+o}px<small>${note}</small></output>
+      <button type="button" class="step" data-sp="${i}" data-d="1" aria-label="More space: ${lab}" ${o>=SP_MAX?'disabled':''}>+</button></div>`;
+  }).join('');
+}
+$('spRows').addEventListener('click',e=>{
+  const b=e.target.closest('.step');if(!b||b.disabled)return;
+  const i=+b.dataset.sp,inp=$('sp'+i);
+  inp.value=Math.min(SP_MAX,Math.max(spMins[i],(Math.round(+inp.value||0))+(+b.dataset.d)));
+  render();
+  const again=document.querySelector(`.step[data-sp="${i}"][data-d="${b.dataset.d}"]`);
+  if(again&&!again.disabled)again.focus();
+});
+$('spReset').addEventListener('click',()=>{for(let i=0;i<4;i++)$('sp'+i).value=0;render();say('Spacing back to the design.')});
 
 const KEY='sigGen.globenet.v2';
 function save(){
