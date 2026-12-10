@@ -268,9 +268,10 @@ function build(){
   const padContact=d1+off[1],gapAbove=d2+off[2],gapBelow=d3+off[3];
   const base=`font-family:${ff};font-size:${fsC}px;line-height:${L}px;mso-line-height-rule:exactly;color:${v('cText')};`;
   const showLi=$('showLi').checked;
-  const COLS=showLi?6:2;
+  const COLS=1;
   const td=(inner,st='')=>`<tr><td colspan="${COLS}" style="${base}${st}">${inner}</td></tr>`;
-  const gap=h=>h<=0?'':`<tr><td colspan="${COLS}" height="${h}" style="height:${h}px;font-size:0;line-height:0;mso-line-height-rule:exactly">&nbsp;</td></tr>`;
+  // Spacer rows: Outlook ignores font-size:0, so the text size and line height match the gap exactly.
+  const gap=h=>h<=0?'':`<tr><td height="${h}" style="height:${h}px;font-size:${h}px;line-height:${h}px;mso-line-height-rule:exactly">&nbsp;</td></tr>`;
   const name=[v('first'),v('last')].map(s=>s.trim()).filter(Boolean).join(' ');
   const p=phone(),em=v('email').trim();
   const lab=t=>`<span style="color:${v('cLabel')}">${t}</span>&nbsp;`;
@@ -290,17 +291,20 @@ function build(){
   const linked=(href,html)=>href?`<a href="${esc(href)}" style="text-decoration:none">${html}</a>`:html;
   const lw=n(+v('logoW')||133),logo=pic('logo',v('logoUrl'),lw,'Logo');
   const padT=n(3),padB=n(4),rowH=logo.h+padT+padB;
+  // The logo row is its own small table with a fixed total width, so Outlook can't hand spare
+  // width to the logo column. The divider is a cell border, not a coloured cell with a character
+  // in it: some Outlook setups paint a background behind that character, which cut the line in two.
   const cell=(w,inner,st='')=>`<td width="${w}" valign="middle" style="width:${w}px;vertical-align:middle;${st}">${inner}</td>`;
-  let cells=cell(lw,linked(web(v('logoHref')),logo.html),`padding:${padT}px 0 ${padB}px 0;`);
+  const empty=(w,st='')=>`<td width="${w}" style="width:${w}px;font-size:1px;line-height:1px;mso-line-height-rule:exactly;${st}"></td>`;
+  let cells=cell(lw,linked(web(v('logoHref')),logo.html),`padding:${padT}px 0 ${padB}px 0;`),total=lw;
   if(showLi){
-    const liW=n(15),li=pic('li',v('liUrl'),liW,'LinkedIn'),div=v('cDiv');
-    cells+=cell(n(8),'&nbsp;','font-size:0;line-height:0;');
-    cells+=`<td width="1" bgcolor="${div}" style="width:1px;background-color:${div};font-size:0;line-height:0;mso-line-height-rule:exactly">&nbsp;</td>`;
-    cells+=cell(n(16),'&nbsp;','font-size:0;line-height:0;');
+    const liW=n(15),li=pic('li',v('liUrl'),liW,'LinkedIn'),div=v('cDiv'),g1=n(8),g2=n(16);
+    cells+=empty(g1,`border-right:1px solid ${div};`);
+    cells+=empty(g2);
     cells+=cell(liW+4,linked(web(v('liHref')),li.html));
+    total+=g1+1+g2+liW+4;
   }
-  cells+=`<td style="font-size:0;line-height:0">&nbsp;</td>`;
-  rows+=gap(gapAbove)+`<tr style="height:${rowH}px">${cells}</tr>`;
+  rows+=gap(gapAbove)+`<tr><td style="font-size:1px;line-height:1px;mso-line-height-rule:exactly"><table width="${total}" cellpadding="0" cellspacing="0" border="0" role="presentation" style="width:${total}px;table-layout:fixed;border-collapse:collapse;mso-table-lspace:0;mso-table-rspace:0"><tr style="height:${rowH}px">${cells}</tr></table></td></tr>`;
   if($('showTag').checked&&v('tag').trim())rows+=gap(gapBelow)+td(esc(v('tag')),`color:${v('cTag')};`);
   return`<table cellpadding="0" cellspacing="0" border="0" role="presentation" style="border-collapse:collapse;mso-table-lspace:0;mso-table-rspace:0;font-family:${ff}">${rows}</table>`;
 }
